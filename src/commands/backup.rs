@@ -394,7 +394,13 @@ impl BackupCmd {
             if let Some(command) = &backup_opts.stdin_command {
                 let src = ChildStdoutSource::new(command, path)?;
                 Self::archive(repo, &backup_opts, ls, &src, snap, &backup_paths)?;
-                src.finish()?;
+                if let Err(err) = src.finish() {
+                    // producer failed after streaming: do not keep the partial
+                    // snapshot as the group's latest (mirrors the rollback in
+                    // rustic_core's backup() stdin branch).
+                    repo.delete_snapshots(&[snap.id])?;
+                    return Err(err.into());
+                }
             } else {
                 let src = StdinSource::new(path);
                 Self::archive(repo, &backup_opts, ls, &src, snap, &backup_paths)?;
