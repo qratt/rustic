@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.12.1](https://github.com/rustic-rs/rustic/compare/v0.12.0...v0.12.1) - 2026-12-14
+
+### Added
+
+- Use minijinja for output templates ([#2006](https://github.com/rustic-rs/rustic/pull/2006))
+
+### Fixed
+
+- *(forget)* apply [forget] snapshot filter options ([#2016](https://github.com/rustic-rs/rustic/pull/2016))
+- *(config)* report profiles that use themselves instead of overflowing the stack ([#2015](https://github.com/rustic-rs/rustic/pull/2015))
+
+### Other
+
+- Install unzip for Windows build actions ([#2026](https://github.com/rustic-rs/rustic/pull/2026))
+
 ## [0.12.0](https://github.com/rustic-rs/rustic/compare/v0.11.4...v0.12.0) - 2026-11-17
 
 ### Added
