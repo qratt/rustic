@@ -220,10 +220,18 @@ impl DavFileSystem for WebDavFS {
             let inner = self.inner.clone();
             let node_copy = node.clone();
             let open = spawn_blocking(move || {
-                inner
-                    .repo
-                    .open_file(&node_copy)
-                    .map_err(|_err| FsError::GeneralFailure)
+                inner.repo.open_file(&node_copy).map_err(|err| {
+                    let not_found = matches!(
+                        err.source().and_then(|e| e.downcast_ref::<VfsErrorKind>()),
+                        Some(VfsErrorKind::NameDoesNotExist(_))
+                    );
+                    if not_found {
+                        FsError::NotFound
+                    } else {
+                        log::error!("webdav open failed: {err}");
+                        FsError::GeneralFailure
+                    }
+                })
             })
             .await
             .map_err(|_| FsError::GeneralFailure)??;
@@ -310,9 +318,18 @@ impl DavFile for DavFsFile {
         let open = self.open.clone();
         async move {
             let data = spawn_blocking(move || {
-                fs.repo
-                    .read_file_at(&open, seek, count)
-                    .map_err(|_err| FsError::GeneralFailure)
+                fs.repo.read_file_at(&open, seek, count).map_err(|err| {
+                    let not_found = matches!(
+                        err.source().and_then(|e| e.downcast_ref::<VfsErrorKind>()),
+                        Some(VfsErrorKind::NameDoesNotExist(_))
+                    );
+                    if not_found {
+                        FsError::NotFound
+                    } else {
+                        log::error!("webdav read failed: {err}");
+                        FsError::GeneralFailure
+                    }
+                })
             })
             .await
             .map_err(|_| FsError::GeneralFailure)??;
