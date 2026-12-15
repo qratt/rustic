@@ -449,9 +449,12 @@ mod tests {
 
     #[test]
     fn user_path_error_detected_through_chain() {
-        let inner = RusticError::new(ErrorKind::InvalidInput, "Node `nope` not found in tree.");
+        let inner = RusticError::new(
+            rustic_core::ErrorKind::InvalidInput,
+            "Node `nope` not found in tree.",
+        );
         let top = RusticError::with_source(
-            ErrorKind::Vfs,
+            rustic_core::ErrorKind::Vfs,
             "Failed to get tree at given path `latest/nope`",
             inner,
         );
@@ -460,8 +463,9 @@ mod tests {
 
     #[test]
     fn internal_chain_is_not_a_user_path_error() {
-        let inner = RusticError::new(ErrorKind::Internal, "Tree stack is empty.");
-        let top = RusticError::with_source(ErrorKind::Vfs, "Failed to get tree", inner);
+        let inner = RusticError::new(rustic_core::ErrorKind::Internal, "Tree stack is empty.");
+        let top =
+            RusticError::with_source(rustic_core::ErrorKind::Vfs, "Failed to get tree", inner);
         assert!(!is_user_path_error(&top));
     }
 }
