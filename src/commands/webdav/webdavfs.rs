@@ -444,7 +444,7 @@ impl DavMetaData for DavFsMetaData {
 }
 
 #[cfg(test)]
-mod tests {
+mod chain_check_tests {
     use super::*;
 
     #[test]
