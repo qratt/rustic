@@ -69,7 +69,7 @@ fn is_user_path_error(err: &RusticError) -> bool {
             // rustic_core 0.14 (the workspace core exposes it); the two
             // get_path user-error messages are the stable contract here.
             let msg = format!("{re}");
-            if msg.starts_with("Node `")
+            if msg.contains("Node `")
                 && (msg.contains("not found in tree") || msg.contains("is not a directory"))
             {
                 return true;
