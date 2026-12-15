@@ -12,7 +12,7 @@ use indicatif::{HumanDuration, MultiProgress, ProgressBar, ProgressState, Progre
 use clap::Parser;
 use conflate::Merge;
 use jiff::SignedDuration;
-use log::info;
+use log::{info, warn};
 
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
@@ -77,7 +77,7 @@ impl ProgressOptions {
     fn interactive_interval(&self) -> Duration {
         self.progress_interval
             .map_or(constants::DEFAULT_INTERVAL, |i| {
-                i.try_into().expect("negative durations are not allowed")
+                Self::interval_or_default(i, constants::DEFAULT_INTERVAL)
             })
     }
 
@@ -85,8 +85,18 @@ impl ProgressOptions {
     fn log_interval(&self) -> Duration {
         self.progress_interval
             .map_or(constants::DEFAULT_LOG_INTERVAL, |i| {
-                i.try_into().expect("negative durations are not allowed")
+                Self::interval_or_default(i, constants::DEFAULT_LOG_INTERVAL)
             })
+    }
+
+    /// Convert a configured progress interval, falling back to `default`
+    /// with a warning instead of panicking on a negative/invalid value:
+    /// a progress bar is cosmetic and must not abort the command.
+    fn interval_or_default(i: SignedDuration, default: Duration) -> Duration {
+        i.try_into().unwrap_or_else(|_| {
+            warn!("progress_interval `{i}` is invalid (negative); using default");
+            default
+        })
     }
 
     /// Factory Pattern: Create progress indicator based on terminal capabilities
@@ -463,5 +473,31 @@ impl RusticProgress for JsonProgress {
         let mut stderr = std::io::stderr().lock();
         _ = serde_json::to_writer(&mut stderr, &error);
         _ = writeln!(stderr);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A negative configured progress interval must fall back to the
+    /// default with a warning, not panic (cosmetic feature).
+    #[test]
+    fn test_negative_progress_interval_falls_back() {
+        let opts = ProgressOptions {
+            progress_interval: Some(SignedDuration::from_secs(-5)),
+            ..Default::default()
+        };
+        assert_eq!(opts.interactive_interval(), constants::DEFAULT_INTERVAL);
+        assert_eq!(opts.log_interval(), constants::DEFAULT_LOG_INTERVAL);
+    }
+
+    #[test]
+    fn test_positive_progress_interval_respected() {
+        let opts = ProgressOptions {
+            progress_interval: Some(SignedDuration::from_secs(3)),
+            ..Default::default()
+        };
+        assert_eq!(opts.interactive_interval(), Duration::from_secs(3));
     }
 }
