@@ -1,5 +1,6 @@
 //! `copy` subcommand
 
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP, RusticConfig,
     commands::init::init_credentials,
@@ -73,7 +74,7 @@ impl Runnable for CopyCmd {
             RUSTIC_APP.shutdown(Shutdown::Crash);
         }
         if let Err(err) = config.repository.run_indexed(|repo| self.inner_run(repo)) {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }
@@ -100,7 +101,7 @@ impl CopyCmd {
             if let Err(err) =
                 target_opt.run(|target_repo| self.copy(&repo, target_repo, target_opt, &snapshots))
             {
-                error!("error copying to target: {err}");
+                error!("error copying to target: {}", err_chain(&err));
                 is_err = true;
             }
         }

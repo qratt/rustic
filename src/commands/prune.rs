@@ -1,5 +1,6 @@
 //! `prune` subcommand
 
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP, helpers::bytes_size_to_string, repository::OpenRepo, status_err,
 };
@@ -26,7 +27,7 @@ impl Runnable for PruneCmd {
             .repository
             .run_open(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

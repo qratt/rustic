@@ -1,5 +1,6 @@
 //! `key` subcommand
 
+use crate::err_chain;
 use crate::{Application, RUSTIC_APP, jinja::output_key, repository::OpenRepo, status_err};
 
 use std::path::PathBuf;
@@ -99,7 +100,7 @@ impl Runnable for AddCmd {
             .repository
             .run_open(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }
@@ -129,7 +130,7 @@ impl Runnable for ListCmd {
             .repository
             .run_open(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }
@@ -166,7 +167,7 @@ impl Runnable for RemoveCmd {
             .repository
             .run_open(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }
@@ -216,7 +217,7 @@ impl Runnable for PasswordCmd {
             .repository
             .run_open(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }
@@ -274,7 +275,7 @@ impl Runnable for ExportCmd {
             }
             Ok(())
         }) {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }
@@ -297,7 +298,7 @@ impl Runnable for CreateCmd {
             Ok(())
         };
         if let Err(err) = inner() {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

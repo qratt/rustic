@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP,
     repository::{IndexedRepo, get_global_grouped_snapshots},
@@ -62,7 +63,7 @@ impl Runnable for FindCmd {
             .repository
             .run_indexed(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

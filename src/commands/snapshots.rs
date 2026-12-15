@@ -1,5 +1,6 @@
 //! `snapshot` subcommand
 
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP,
     helpers::bytes_size_to_string,
@@ -52,7 +53,7 @@ impl Runnable for SnapshotCmd {
             .repository
             .run_open(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

@@ -17,6 +17,7 @@ use log::info;
 use rustic_core::vfs::{FilePolicy, IdenticalSnapshot, Latest, Vfs};
 use std::{ffi::OsStr, path::PathBuf};
 
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP, RusticConfig,
     repository::{IndexedRepo, get_filtered_snapshots},
@@ -96,7 +97,7 @@ impl Runnable for MountCmd {
             .repository
             .run_indexed(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

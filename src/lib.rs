@@ -82,3 +82,16 @@ pub use crate::config::RusticConfig;
 
 /// Completions
 pub use crate::commands::completions::generate_completion;
+
+/// Render `err` with its full cause chain.
+///
+/// anyhow's `{}` Display shows only the outermost context, which hides the
+/// actionable root cause (e.g. the offending path inside a wrapped
+/// `RusticError`). CLI error sites use this so users see every cause level.
+pub fn err_chain(err: &anyhow::Error) -> String {
+    let mut s = err.to_string();
+    for cause in err.chain().skip(1) {
+        s.push_str(&format!("\nCaused by: {cause}"));
+    }
+    s
+}
