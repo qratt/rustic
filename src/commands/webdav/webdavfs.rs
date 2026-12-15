@@ -1,6 +1,7 @@
 #[cfg(not(windows))]
 use std::os::unix::ffi::OsStrExt;
 use std::{
+    error::Error as _,
     fmt::{Debug, Formatter},
     io::SeekFrom,
     sync::{Arc, OnceLock},
@@ -19,7 +20,7 @@ use futures::FutureExt;
 use jiff::Timestamp;
 use rustic_core::{
     repofile::Node,
-    vfs::{FilePolicy, OpenFile, Vfs},
+    vfs::{FilePolicy, OpenFile, Vfs, VfsErrorKind},
 };
 use tokio::task::spawn_blocking;
 
@@ -100,10 +101,18 @@ impl WebDavFS {
         let inner = self.inner.clone();
         let path = path.as_pathbuf();
         spawn_blocking(move || {
-            inner
-                .vfs
-                .node_from_path(&inner.repo, &path)
-                .map_err(|_| FsError::GeneralFailure)
+            inner.vfs.node_from_path(&inner.repo, &path).map_err(|err| {
+                let not_found = matches!(
+                    err.source().and_then(|e| e.downcast_ref::<VfsErrorKind>()),
+                    Some(VfsErrorKind::NameDoesNotExist(_))
+                );
+                if not_found {
+                    FsError::NotFound
+                } else {
+                    log::error!("webdav node lookup failed for {path:?}: {err}");
+                    FsError::GeneralFailure
+                }
+            })
         })
         .await
         .map_err(|_| FsError::GeneralFailure)?
@@ -131,7 +140,18 @@ impl WebDavFS {
             inner
                 .vfs
                 .dir_entries_from_path(&inner.repo, &path)
-                .map_err(|_| FsError::GeneralFailure)
+                .map_err(|err| {
+                    let not_found = matches!(
+                        err.source().and_then(|e| e.downcast_ref::<VfsErrorKind>()),
+                        Some(VfsErrorKind::NameDoesNotExist(_))
+                    );
+                    if not_found {
+                        FsError::NotFound
+                    } else {
+                        log::error!("webdav directory listing failed for {path:?}: {err}");
+                        FsError::GeneralFailure
+                    }
+                })
         })
         .await
         .map_err(|_| FsError::GeneralFailure)?
