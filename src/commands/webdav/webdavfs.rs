@@ -304,24 +304,7 @@ impl DavFile for DavFsFile {
 
     fn seek(&mut self, pos: SeekFrom) -> FsFuture<'_, u64> {
         async move {
-            match pos {
-                SeekFrom::Start(start) => {
-                    self.seek = usize::try_from(start).expect("usize overflow should not happen");
-                }
-                SeekFrom::Current(delta) => {
-                    self.seek = usize::try_from(
-                        i64::try_from(self.seek).expect("i64 wrapped around") + delta,
-                    )
-                    .expect("usize overflow should not happen");
-                }
-                SeekFrom::End(end) => {
-                    self.seek = usize::try_from(
-                        i64::try_from(self.node.meta.size).expect("i64 wrapped around") + end,
-                    )
-                    .expect("usize overflow should not happen");
-                }
-            }
-
+            self.seek = seek_target(pos, self.seek, self.node.meta.size)?;
             Ok(self.seek as u64)
         }
         .boxed()
@@ -329,6 +312,57 @@ impl DavFile for DavFsFile {
 
     fn flush(&mut self) -> FsFuture<'_, ()> {
         async move { Ok(()) }.boxed()
+    }
+}
+/// Resolve a seek target against the current offset and the file size.
+///
+/// The size comes from the tree (repository data): a crafted size above
+/// `i64::MAX`, an overflowing relative seek, or a negative target must fail
+/// as an FsError instead of panicking (the previous `expect`s) or wrapping.
+fn seek_target(pos: SeekFrom, current: usize, size: u64) -> FsResult<usize> {
+    let target: i64 = match pos {
+        SeekFrom::Start(start) => i64::try_from(start).map_err(|_| FsError::GeneralFailure)?,
+        SeekFrom::Current(delta) => i64::try_from(current)
+            .map_err(|_| FsError::GeneralFailure)?
+            .checked_add(delta)
+            .ok_or(FsError::GeneralFailure)?,
+        SeekFrom::End(end) => i64::try_from(size)
+            .map_err(|_| FsError::GeneralFailure)?
+            .checked_add(end)
+            .ok_or(FsError::GeneralFailure)?,
+    };
+    if target < 0 {
+        return Err(FsError::GeneralFailure);
+    }
+    usize::try_from(target).map_err(|_| FsError::GeneralFailure)
+}
+
+#[cfg(test)]
+mod tests {
+    use dav_server::fs::FsError;
+    use std::io::SeekFrom;
+
+    use super::seek_target;
+
+    #[test]
+    fn test_seek_target_rejects_crafted_oversized() {
+        // a tree node claiming more than i64::MAX bytes must not panic
+        let err = seek_target(SeekFrom::End(0), 0, i64::MAX as u64 + 1).unwrap_err();
+        assert!(matches!(err, FsError::GeneralFailure));
+    }
+
+    #[test]
+    fn test_seek_target_rejects_overflow_and_negative() {
+        assert!(seek_target(SeekFrom::Current(i64::MAX), 1, 10).is_err());
+        assert!(seek_target(SeekFrom::End(i64::MIN), 0, 10).is_err());
+        assert!(seek_target(SeekFrom::Start(u64::MAX), 0, 10).is_err());
+    }
+
+    #[test]
+    fn test_seek_target_normal() {
+        assert_eq!(seek_target(SeekFrom::Start(5), 0, 10).unwrap(), 5);
+        assert_eq!(seek_target(SeekFrom::Current(-2), 5, 10).unwrap(), 3);
+        assert_eq!(seek_target(SeekFrom::End(-2), 0, 10).unwrap(), 8);
     }
 }
 
