@@ -15,6 +15,21 @@ use serde::{Deserialize, Serialize};
 
 use rustic_core::{CopySnapshot, Id, KeyOptions, repofile::SnapshotFile};
 
+/// Credential options for a copy target: the target profile's own, or -
+/// when they carry no credentials - the global CLI options (env/flag),
+/// so `RUSTIC_PASSWORD` & co. also work for targets without a plaintext
+/// password instead of falling into an interactive prompt.
+fn target_credential_opts(
+    target_opts: &rustic_core::CredentialOptions,
+    global_opts: &rustic_core::CredentialOptions,
+) -> Result<rustic_core::CredentialOptions> {
+    if target_opts.credentials()?.is_some() || global_opts.credentials()?.is_none() {
+        Ok(target_opts.clone())
+    } else {
+        Ok(global_opts.clone())
+    }
+}
+
 /// `copy` subcommand
 #[derive(clap::Parser, Command, Default, Clone, Debug, Serialize, Deserialize, Merge)]
 pub struct CopyCmd {
@@ -124,12 +139,18 @@ impl CopyCmd {
         let target_repo = if self.init && target_repo.config_id()?.is_none() {
             let mut config_dest = repo.config().clone();
             config_dest.id = Id::random().into();
-            let pass = init_credentials(&target_opt.credential_opts)?;
+            let pass = init_credentials(&target_credential_opts(
+                &target_opt.credential_opts,
+                &config.repository.credential_opts,
+            )?)?;
             target_repo
                 .0
                 .init_with_config(&pass, &self.key_opts, config_dest)?
         } else {
-            target_repo.open(&target_opt.credential_opts)?
+            target_repo.open(&target_credential_opts(
+                &target_opt.credential_opts,
+                &config.repository.credential_opts,
+            )?)?
         };
 
         if !repo.config().has_same_chunker(target_repo.config()) {
