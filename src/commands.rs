@@ -203,7 +203,7 @@ impl Runnable for EntryPoint {
             // Wait for Ctrl-C
             rx.recv().expect("Could not receive from channel.");
             info!("Ctrl-C received, shutting down...");
-            RUSTIC_APP.shutdown(Shutdown::Graceful)
+            RUSTIC_APP.shutdown_with_exitcode(Shutdown::Graceful, 130)
         });
 
         // Run the subcommand
