@@ -15,7 +15,6 @@ use jiff::SignedDuration;
 use log::info;
 
 use serde::{Deserialize, Serialize};
-use serde_with::{DisplayFromStr, serde_as};
 
 use rustic_core::{Progress, ProgressBars, ProgressType, RusticProgress};
 
@@ -32,6 +31,36 @@ pub fn multi_progress() -> &'static MultiProgress {
     })
 }
 
+/// Parse a progress interval, rejecting negative values.
+///
+/// Shared by the clap value parser (CLI/env) and the serde deserializer
+/// (config file), so an invalid `progress_interval` fails with a clear
+/// error at startup instead of panicking when a progress bar is built.
+fn parse_progress_interval(s: &str) -> Result<SignedDuration, String> {
+    let value: SignedDuration = s
+        .parse()
+        .map_err(|err| format!("invalid duration `{s}`: {err}"))?;
+    if value.is_negative() {
+        return Err(format!(
+            "invalid progress interval `{s}`: negative durations are not allowed"
+        ));
+    }
+    Ok(value)
+}
+
+/// Deserialize `progress_interval` from the config file, rejecting negative
+/// values with a clear error (the clap value parser covers CLI/env).
+fn deserialize_progress_interval<'de, D>(
+    deserializer: D,
+) -> Result<Option<SignedDuration>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer)?
+        .map(|s| parse_progress_interval(&s).map_err(serde::de::Error::custom))
+        .transpose()
+}
+
 mod constants {
     use std::time::Duration;
 
@@ -40,7 +69,6 @@ mod constants {
 }
 
 /// Progress Bar Config
-#[serde_as]
 #[derive(Default, Debug, Parser, Clone, Copy, Deserialize, Serialize, Merge)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ProgressOptions {
@@ -65,9 +93,10 @@ pub struct ProgressOptions {
         global = true,
         env = "RUSTIC_PROGRESS_INTERVAL",
         value_name = "DURATION",
+        value_parser = parse_progress_interval,
         conflicts_with = "no_progress"
     )]
-    #[serde_as(as = "Option<DisplayFromStr>")]
+    #[serde(deserialize_with = "deserialize_progress_interval")]
     #[merge(strategy=conflate::option::overwrite_none)]
     pub progress_interval: Option<SignedDuration>,
 }
@@ -463,5 +492,32 @@ impl RusticProgress for JsonProgress {
         let mut stderr = std::io::stderr().lock();
         _ = serde_json::to_writer(&mut stderr, &error);
         _ = writeln!(stderr);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_progress_interval_is_rejected_at_config_load() {
+        let toml = "[global]\nprogress-interval = \"-1s\"\n";
+        let err = toml::from_str::<crate::config::RusticConfig>(toml)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("negative"), "error must explain: {err}");
+    }
+
+    #[test]
+    fn valid_progress_interval_parses() {
+        let cfg = toml::from_str::<crate::config::RusticConfig>(
+            "[global]\nprogress-interval = \"100ms\"\n",
+        )
+        .unwrap();
+        let expected: SignedDuration = "100ms".parse().unwrap();
+        assert_eq!(
+            cfg.global.progress_options.progress_interval,
+            Some(expected)
+        );
     }
 }
