@@ -82,9 +82,20 @@ impl SnapshotProperty {
                 }
                 true
             }
-            Self::AddTags => snap.add_tags(vec![StringList::from_str(value).unwrap()]),
-            Self::SetTags => snap.set_tags(vec![StringList::from_str(value).unwrap()]),
-            Self::RemoveTags => snap.remove_tags(&[StringList::from_str(value).unwrap()]),
+            Self::AddTags | Self::SetTags | Self::RemoveTags => {
+                // `StringList::from_str` is fallible (rustic_core rejects
+                // empty/whitespace-only tag components). An invalid value is
+                // a no-op here: the TUI has no error channel, and aborting the
+                // whole interface on a typo would be worse than ignoring it.
+                let Ok(tags) = StringList::from_str(value) else {
+                    return false;
+                };
+                match self {
+                    Self::AddTags => snap.add_tags(vec![tags]),
+                    Self::SetTags => snap.set_tags(vec![tags]),
+                    _ => snap.remove_tags(&[tags]),
+                }
+            }
             Self::Hostname => {
                 if &snap.hostname == value {
                     return false;
@@ -1066,5 +1077,38 @@ impl<'a> Draw for Snapshots<'a> {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // `StringList::from_str` is fallible once rustic_core rejects empty /
+    // whitespace-only tag components (fix/tag-validation). The tag properties
+    // must never panic on an invalid value. These tests pin the no-panic
+    // contract; they are written to pass both against the current infallible
+    // parse (empty input yields an empty-string tag) and against the fallible
+    // one (empty input is a no-op), so they do not over-pin the bool return.
+
+    #[test]
+    fn tag_properties_never_panic_on_empty_or_invalid_input() {
+        let mut snap = SnapshotFile::default();
+        // empty input and whitespace-only components must not panic, regardless
+        // of whether the parse rejects them (no-op) or accepts them.
+        let _ = SnapshotProperty::SetTags.process(&mut snap, &String::new());
+        let _ = SnapshotProperty::AddTags.process(&mut snap, &String::new());
+        let _ = SnapshotProperty::RemoveTags.process(&mut snap, &String::new());
+        let _ = SnapshotProperty::AddTags.process(&mut snap, &"a, ,b".to_string());
+        let _ = SnapshotProperty::SetTags.process(&mut snap, &" ".to_string());
+    }
+
+    #[test]
+    fn valid_tag_value_still_applies() {
+        let mut snap = SnapshotFile::default();
+        assert!(SnapshotProperty::AddTags.process(&mut snap, &"alpha,beta".to_string()));
+        assert_eq!(snap.tags.to_string(), "alpha,beta");
+        assert!(SnapshotProperty::RemoveTags.process(&mut snap, &"alpha".to_string()));
+        assert_eq!(snap.tags.to_string(), "beta");
     }
 }
