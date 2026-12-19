@@ -129,10 +129,12 @@ impl ForgetCmd {
                 &now,
             )?
         } else {
-            ForgetGroups::from_snapshots(
-                repo.get_snapshots_from_strs(&self.ids, |sn| config.forget.filter.matches(sn))?,
-                &now,
-            )
+            let snaps =
+                repo.get_snapshots_from_strs(&self.ids, |sn| config.forget.filter.matches(sn))?;
+            // a predicate that ERRORed during resolution is not a clean "no match":
+            // silently skipping it would forget the wrong snapshot (#12a).
+            config.forget.filter.check_eval_errors()?;
+            ForgetGroups::from_snapshots(snaps, &now)
         };
 
         if self.json {
@@ -260,5 +262,45 @@ filter-labels = ["forget-label"]
         let filter = serde_json::to_value(&cfg.forget.filter).unwrap();
         assert_eq!(filter["filter-hosts"], serde_json::json!(["cli"]));
         assert_eq!(filter["filter-labels"], serde_json::json!(["forget-label"]));
+    }
+
+    /// #12a/#12b regression: a `--filter-jq` that errors evaluating (or fails to compile)
+    /// must be caught by the forget filter resolution path — the config-merged
+    /// `[snapshot-filter]`/`[forget]` filter-jq is what `forget` actually uses
+    /// (`override_config` merges it into `config.forget.filter`), so the loud checks must
+    /// fire on that merged filter.
+    #[cfg(feature = "jq")]
+    #[test]
+    fn forget_filter_eval_and_compile_errors_are_loud() {
+        // eval error: recorded by matches(), check_eval_errors() loud
+        let cfg = resolve_forget_config(
+            &["rustic", "forget"],
+            r#"
+[snapshot-filter]
+filter-jq = "error(\"boom\")"
+"#,
+        );
+        let filter = &cfg.forget.filter;
+        assert!(filter.validate().is_ok(), "error(\"boom\") compiles fine");
+        use rustic_core::repofile::SnapshotFile;
+        let snap = SnapshotFile::default();
+        assert!(!filter.matches(&snap), "erroring predicate == no match");
+        assert!(
+            filter.check_eval_errors().is_err(),
+            "eval error must be loud"
+        );
+
+        // compile error: validate() loud
+        let cfg = resolve_forget_config(
+            &["rustic", "forget"],
+            r#"
+[forget]
+filter-jq = "select(.description == \"x\""
+"#,
+        );
+        assert!(
+            cfg.forget.filter.validate().is_err(),
+            "uncompilable filter must be loud"
+        );
     }
 }

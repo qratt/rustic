@@ -104,6 +104,14 @@ RusticConfig {
         filter_size_added: None,
         filter_last: None,
         filter_jq: None,
+        eval_errors: EvalErrors {
+            errors: Mutex {
+                data: [],
+                poisoned: false,
+                ..
+            },
+            any: false,
+        },
     },
     backup: BackupCmd {
         cli_sources: [],
@@ -222,6 +230,14 @@ RusticConfig {
             filter_size_added: None,
             filter_last: None,
             filter_jq: None,
+            eval_errors: EvalErrors {
+                errors: Mutex {
+                    data: [],
+                    poisoned: false,
+                    ..
+                },
+                any: false,
+            },
         },
         keep: KeepOptions {
             keep_tags: [],

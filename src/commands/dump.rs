@@ -71,6 +71,9 @@ impl DumpCmd {
         config.snapshot_filter.validate()?;
         let node =
             repo.node_from_snapshot_path(&self.snap, |sn| config.snapshot_filter.matches(sn))?;
+        // a predicate that ERRORed during resolution is not a clean "no match":
+        // silently skipping it would dump a different snapshot (#12a).
+        config.snapshot_filter.check_eval_errors()?;
 
         let stdout = std::io::stdout();
 
