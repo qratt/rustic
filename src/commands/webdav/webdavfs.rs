@@ -1,6 +1,7 @@
 #[cfg(not(windows))]
 use std::os::unix::ffi::OsStrExt;
 use std::{
+    error::Error as _,
     fmt::{Debug, Formatter},
     io::SeekFrom,
     sync::{Arc, OnceLock},
@@ -18,8 +19,9 @@ use dav_server::{
 use futures::FutureExt;
 use jiff::Timestamp;
 use rustic_core::{
+    RusticError,
     repofile::Node,
-    vfs::{FilePolicy, OpenFile, Vfs},
+    vfs::{FilePolicy, OpenFile, Vfs, VfsErrorKind},
 };
 use tokio::task::spawn_blocking;
 
@@ -55,6 +57,27 @@ impl Debug for DavFsInner {
 #[derive(Debug)]
 pub struct WebDavFS {
     inner: Arc<DavFsInner>,
+}
+
+/// Whether the error chain carries a user-input path error (missing or
+/// non-directory path component): the WebDAV server answers those with 404.
+fn is_user_path_error(err: &RusticError) -> bool {
+    let mut cur: Option<&dyn std::error::Error> = Some(err);
+    while let Some(e) = cur {
+        if let Some(re) = e.downcast_ref::<RusticError>() {
+            // Message-based: RusticError::kind() is private in the published
+            // rustic_core 0.14 (the workspace core exposes it); the two
+            // get_path user-error messages are the stable contract here.
+            let msg = format!("{re}");
+            if msg.contains("Node `")
+                && (msg.contains("not found in tree") || msg.contains("is not a directory"))
+            {
+                return true;
+            }
+        }
+        cur = e.source();
+    }
+    false
 }
 
 impl WebDavFS {
@@ -100,10 +123,19 @@ impl WebDavFS {
         let inner = self.inner.clone();
         let path = path.as_pathbuf();
         spawn_blocking(move || {
-            inner
-                .vfs
-                .node_from_path(&inner.repo, &path)
-                .map_err(|_| FsError::GeneralFailure)
+            inner.vfs.node_from_path(&inner.repo, &path).map_err(|err| {
+                let not_found = is_user_path_error(&err)
+                    || matches!(
+                        err.source().and_then(|e| e.downcast_ref::<VfsErrorKind>()),
+                        Some(VfsErrorKind::NameDoesNotExist(_))
+                    );
+                if not_found {
+                    FsError::NotFound
+                } else {
+                    log::error!("webdav node lookup failed for {path:?}: {err}");
+                    FsError::GeneralFailure
+                }
+            })
         })
         .await
         .map_err(|_| FsError::GeneralFailure)?
@@ -131,7 +163,19 @@ impl WebDavFS {
             inner
                 .vfs
                 .dir_entries_from_path(&inner.repo, &path)
-                .map_err(|_| FsError::GeneralFailure)
+                .map_err(|err| {
+                    let not_found = is_user_path_error(&err)
+                        || matches!(
+                            err.source().and_then(|e| e.downcast_ref::<VfsErrorKind>()),
+                            Some(VfsErrorKind::NameDoesNotExist(_))
+                        );
+                    if not_found {
+                        FsError::NotFound
+                    } else {
+                        log::error!("webdav directory listing failed for {path:?}: {err}");
+                        FsError::GeneralFailure
+                    }
+                })
         })
         .await
         .map_err(|_| FsError::GeneralFailure)?
@@ -200,10 +244,19 @@ impl DavFileSystem for WebDavFS {
             let inner = self.inner.clone();
             let node_copy = node.clone();
             let open = spawn_blocking(move || {
-                inner
-                    .repo
-                    .open_file(&node_copy)
-                    .map_err(|_err| FsError::GeneralFailure)
+                inner.repo.open_file(&node_copy).map_err(|err| {
+                    let not_found = is_user_path_error(&err)
+                        || matches!(
+                            err.source().and_then(|e| e.downcast_ref::<VfsErrorKind>()),
+                            Some(VfsErrorKind::NameDoesNotExist(_))
+                        );
+                    if not_found {
+                        FsError::NotFound
+                    } else {
+                        log::error!("webdav open failed: {err}");
+                        FsError::GeneralFailure
+                    }
+                })
             })
             .await
             .map_err(|_| FsError::GeneralFailure)??;
@@ -290,9 +343,19 @@ impl DavFile for DavFsFile {
         let open = self.open.clone();
         async move {
             let data = spawn_blocking(move || {
-                fs.repo
-                    .read_file_at(&open, seek, count)
-                    .map_err(|_err| FsError::GeneralFailure)
+                fs.repo.read_file_at(&open, seek, count).map_err(|err| {
+                    let not_found = is_user_path_error(&err)
+                        || matches!(
+                            err.source().and_then(|e| e.downcast_ref::<VfsErrorKind>()),
+                            Some(VfsErrorKind::NameDoesNotExist(_))
+                        );
+                    if not_found {
+                        FsError::NotFound
+                    } else {
+                        log::error!("webdav read failed: {err}");
+                        FsError::GeneralFailure
+                    }
+                })
             })
             .await
             .map_err(|_| FsError::GeneralFailure)??;
@@ -377,5 +440,32 @@ impl DavMetaData for DavFsMetaData {
             return Ok((mode & 0o100) > 0);
         }
         Err(FsError::NotImplemented)
+    }
+}
+
+#[cfg(test)]
+mod chain_check_tests {
+    use super::*;
+
+    #[test]
+    fn user_path_error_detected_through_chain() {
+        let inner = RusticError::new(
+            rustic_core::ErrorKind::InvalidInput,
+            "Node `nope` not found in tree.",
+        );
+        let top = RusticError::with_source(
+            rustic_core::ErrorKind::Vfs,
+            "Failed to get tree at given path `latest/nope`",
+            inner,
+        );
+        assert!(is_user_path_error(&top));
+    }
+
+    #[test]
+    fn internal_chain_is_not_a_user_path_error() {
+        let inner = RusticError::new(rustic_core::ErrorKind::Internal, "Tree stack is empty.");
+        let top =
+            RusticError::with_source(rustic_core::ErrorKind::Vfs, "Failed to get tree", inner);
+        assert!(!is_user_path_error(&top));
     }
 }
