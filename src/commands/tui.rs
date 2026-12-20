@@ -44,7 +44,9 @@ pub fn run(f: impl FnOnce(TuiProgressBars) -> Result<()>) -> Result<()> {
 
     // restore terminal (even when leaving through ?, early return, or panic)
     defer! {
-        reset_terminal().unwrap();
+        // cleanup path: a terminal that is already gone must not turn
+        // into a panic-on-panic (audit finding tui.rs:47)
+        let _ = reset_terminal();
     }
 
     let progress = TuiProgressBars { terminal };
