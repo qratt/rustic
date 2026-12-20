@@ -5,6 +5,7 @@ use anyhow::{Result, bail};
 use conflate::MergeFrom;
 use dialoguer::Password;
 
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP,
     repository::{OpenRepo, Repo},
@@ -35,7 +36,7 @@ impl Runnable for InitCmd {
             .repository
             .run(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

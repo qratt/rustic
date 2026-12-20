@@ -1,5 +1,6 @@
 //! `cat` subcommand
 
+use crate::err_chain;
 use crate::{Application, RUSTIC_APP, status_err};
 
 use abscissa_core::{Command, Runnable, Shutdown};
@@ -52,7 +53,7 @@ struct TreeOpts {
 impl Runnable for CatCmd {
     fn run(&self) {
         if let Err(err) = self.inner_run() {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

@@ -6,6 +6,7 @@ use std::{
     path::PathBuf,
 };
 
+use crate::err_chain;
 use crate::{Application, RUSTIC_APP, repository::IndexedRepo, status_err};
 
 use abscissa_core::{Command, Runnable, Shutdown};
@@ -59,7 +60,7 @@ impl Runnable for DumpCmd {
             .repository
             .run_indexed(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

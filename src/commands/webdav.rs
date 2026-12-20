@@ -5,6 +5,7 @@
 
 use std::net::ToSocketAddrs;
 
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP, RusticConfig,
     repository::{IndexedRepo, get_filtered_snapshots},
@@ -84,7 +85,7 @@ impl Runnable for WebDavCmd {
             .repository
             .run_indexed(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

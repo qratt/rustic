@@ -1,6 +1,7 @@
 //! `merge` subcommand
 
 use crate::commands::program_version;
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP,
     repository::{OpenRepo, get_snapots_from_ids},
@@ -40,7 +41,7 @@ impl Runnable for MergeCmd {
             .repository
             .run_open(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

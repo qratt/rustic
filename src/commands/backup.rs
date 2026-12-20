@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, env};
 
 use crate::commands::ls::LsCmd;
 use crate::commands::program_version;
+use crate::err_chain;
 use crate::jinja::output_backup;
 use crate::repository::IndexedIdsRepo;
 use crate::{
@@ -240,7 +241,7 @@ impl Runnable for BackupCmd {
                 RUSTIC_APP.shutdown_with_exitcode(Shutdown::Graceful, EXIT_INVALID_SOURCE_DATA);
             }
             Err(err) => {
-                status_err!("{}", err);
+                status_err!("{}", err_chain(&err));
                 RUSTIC_APP.shutdown(Shutdown::Crash);
             }
         }
@@ -286,7 +287,7 @@ impl BackupCmd {
                 match opts.backup_snapshot(sources.clone(), &repo) {
                     Ok(n) => source_errors += n,
                     Err(err) => {
-                        error!("error backing up {sources}: {err}");
+                        error!("error backing up {sources}: {}", err_chain(&err));
                         is_err = true;
                     }
                 }
@@ -379,7 +380,7 @@ impl BackupCmd {
         let source = source
             .clone()
             .sanitize()
-            .with_context(|| format!("error sanitizing source=s\"{:?}\"", source))?
+            .with_context(|| format!("error sanitizing backup sources: {source}"))?
             .merge();
 
         if source.len() == 1

@@ -1,5 +1,6 @@
 //! `forget` subcommand
 
+use crate::err_chain;
 use crate::jinja::output_forget;
 use crate::repository::{OpenRepo, get_grouped_snapshots};
 use crate::{Application, RUSTIC_APP, RusticConfig, status_err};
@@ -96,7 +97,7 @@ impl Runnable for ForgetCmd {
             .repository
             .run_open(|repo| self.inner_run(repo))
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

@@ -1,5 +1,6 @@
 //! `self-update` subcommand
 
+use crate::err_chain;
 use crate::{Application, RUSTIC_APP};
 
 use abscissa_core::{Command, Runnable, Shutdown, status_err};
@@ -17,7 +18,7 @@ pub(crate) struct SelfUpdateCmd {
 impl Runnable for SelfUpdateCmd {
     fn run(&self) {
         if let Err(err) = self.inner_run() {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

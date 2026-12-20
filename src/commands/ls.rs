@@ -5,8 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(feature = "tui")]
 use crate::commands::tui;
+#[cfg(feature = "tui")]
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP, commands::diff::arg_to_snap_path, repository::IndexedRepo, status_err,
 };
@@ -93,7 +94,7 @@ impl Runnable for LsCmd {
                     .run_indexed(|repo| self.inner_run_snapshot(repo, snap_id, path))
             },
         ) {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

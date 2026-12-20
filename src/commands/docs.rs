@@ -4,6 +4,7 @@ use abscissa_core::{Application, Command, Runnable, Shutdown, status_err};
 use anyhow::Result;
 use clap::Subcommand;
 
+use crate::err_chain;
 use crate::{
     RUSTIC_APP,
     application::constants::{RUSTIC_CONFIG_DOCS_URL, RUSTIC_DEV_DOCS_URL, RUSTIC_DOCS_URL},
@@ -30,7 +31,7 @@ pub struct DocsCmd {
 impl Runnable for DocsCmd {
     fn run(&self) {
         if let Err(err) = self.inner_run() {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

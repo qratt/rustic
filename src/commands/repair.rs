@@ -1,5 +1,6 @@
 //! `repair` subcommand
 
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP,
     repository::{IndexedRepo, OpenRepo, get_snapots_from_ids},
@@ -58,7 +59,7 @@ impl Runnable for IndexSubCmd {
     fn run(&self) {
         let config = RUSTIC_APP.config();
         if let Err(err) = config.repository.run_open(|repo| self.inner_run(repo)) {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }
@@ -76,7 +77,7 @@ impl Runnable for SnapSubCmd {
     fn run(&self) {
         let config = RUSTIC_APP.config();
         if let Err(err) = config.repository.run_indexed(|repo| self.inner_run(repo)) {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         };
     }

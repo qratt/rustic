@@ -1,5 +1,6 @@
 //! `rewrite` subcommand
 
+use crate::err_chain;
 use crate::{
     Application, RUSTIC_APP,
     jinja::output_rewrite,
@@ -58,7 +59,7 @@ impl Runnable for RewriteCmd {
                 repo.run_indexed(|repo| self.inner_run_indexed(repo))
             }
         {
-            status_err!("{}", err);
+            status_err!("{}", err_chain(&err));
             RUSTIC_APP.shutdown(Shutdown::Crash);
         }
     }
