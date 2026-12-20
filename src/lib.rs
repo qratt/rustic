@@ -95,3 +95,48 @@ pub fn err_chain(err: &anyhow::Error) -> String {
     }
     s
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Context;
+
+    /// `err_chain` must render the full cause chain, not just anyhow's
+    /// outermost-context `Display` (which hides the actionable root cause).
+    #[test]
+    fn err_chain_renders_every_cause_level() {
+        let root: anyhow::Result<()> = Err(anyhow::anyhow!("root cause: bad path /etc/shadow"));
+        let outer = root
+            .context("while opening the config")
+            .context("command failed")
+            .unwrap_err();
+
+        let rendered = err_chain(&outer);
+        assert!(
+            rendered.contains("command failed"),
+            "outermost context missing: {rendered}"
+        );
+        assert!(
+            rendered.contains("while opening the config"),
+            "middle context missing: {rendered}"
+        );
+        assert!(
+            rendered.contains("root cause: bad path /etc/shadow"),
+            "root cause missing: {rendered}"
+        );
+        assert_eq!(
+            rendered.matches("Caused by:").count(),
+            2,
+            "expected exactly 2 'Caused by:' separators: {rendered}"
+        );
+    }
+
+    /// A single-level error renders without any 'Caused by:' separator.
+    #[test]
+    fn err_chain_single_level_has_no_separator() {
+        let err = anyhow::anyhow!("just one level");
+        let rendered = err_chain(&err);
+        assert_eq!(rendered, "just one level");
+        assert!(!rendered.contains("Caused by:"));
+    }
+}
