@@ -182,9 +182,12 @@ impl LsCmd {
         path: Option<&str>,
     ) -> Result<()> {
         let config = RUSTIC_APP.config();
-
+        config.snapshot_filter.validate()?;
         let path = path.unwrap_or("");
         let snap = repo.get_snapshot_from_str(snap_id, |sn| config.snapshot_filter.matches(sn))?;
+        // a predicate that ERRORed during resolution is not a clean "no match":
+        // silently skipping it would list a different snapshot (#12a).
+        config.snapshot_filter.check_eval_errors()?;
 
         #[cfg(feature = "tui")]
         if self.interactive {

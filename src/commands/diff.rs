@@ -81,7 +81,7 @@ impl Runnable for DiffCmd {
 impl DiffCmd {
     fn inner_run(&self, repo: IndexedRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
-
+        config.snapshot_filter.validate()?;
         let self_snap1 = self.snap1.as_deref().unwrap_or_default();
         let self_snap2 = self.snap2.as_deref().unwrap_or_default();
         let (id1, path1) = self
@@ -99,6 +99,9 @@ impl DiffCmd {
                 let snaps = repo.get_snapshots_from_strs(&[id1, id2], |sn| {
                     config.snapshot_filter.matches(sn)
                 })?;
+                // a predicate that ERRORed during resolution is not a clean "no match":
+                // silently skipping it would diff the wrong snapshots (#12a).
+                config.snapshot_filter.check_eval_errors()?;
 
                 let snap1 = &snaps[0];
                 let snap2 = &snaps[1];
@@ -151,6 +154,7 @@ impl DiffCmd {
                 }
                 let snap1 =
                     repo.get_snapshot_from_str(id1, |sn| config.snapshot_filter.matches(sn))?;
+                config.snapshot_filter.check_eval_errors()?;
                 let (path1, path2) = match (path1, path2) {
                     (Some(path1), Some(path2)) => (path1, path2),
                     (None, Some(path2)) => ("", path2),

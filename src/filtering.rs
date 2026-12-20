@@ -3,11 +3,13 @@ use crate::error::RhaiErrorKinds;
 
 #[cfg(feature = "rhai")]
 use std::error::Error;
-#[cfg(feature = "jq")]
-use std::sync::Arc;
 use std::{
     fmt::{Debug, Display},
     str::FromStr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[cfg(feature = "jq")]
@@ -231,6 +233,64 @@ pub struct SnapshotFilter {
     #[serde_as(as = "Option<DisplayFromStr>")]
     #[merge(strategy=conflate::option::overwrite_none)]
     filter_jq: Option<String>,
+
+    /// Records `filter_fn`/`filter_jq` predicate **evaluation errors** (as opposed to
+    /// clean `false` results). A predicate error is not a clean exclusion: treating it as
+    /// "no match" silently re-points `latest` resolution to an older snapshot (and makes
+    /// `forget`/`copy`/`restore` act on the wrong snapshot, rc=0). Consumers that resolve
+    /// snapshots should check [`Self::take_eval_errors`] after a filtering pass and fail
+    /// loud if any error was recorded. Shared via `Arc` so the filter stays `Sync` (it is
+    /// handed to `Send + Sync` closures) while errors are recorded through `&self`.
+    #[serde(skip)]
+    #[clap(skip)]
+    #[merge(skip)]
+    eval_errors: Arc<EvalErrors>,
+}
+
+/// A `filter_fn`/`filter_jq` predicate that errored while evaluating one snapshot.
+#[derive(Debug, Clone)]
+pub struct SnapshotEvalError {
+    /// The snapshot the predicate errored on.
+    pub snapshot_id: String,
+    /// Which predicate errored (`filter-fn` or `filter-jq`).
+    pub predicate: &'static str,
+    /// The error message.
+    pub error: String,
+}
+
+impl Display for SnapshotEvalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Error evaluating {} for snapshot {}: {}",
+            self.predicate, self.snapshot_id, self.error
+        )
+    }
+}
+
+/// Thread-safe collector for [`SnapshotEvalError`]s (see [`SnapshotFilter::eval_errors`]).
+#[derive(Debug, Default)]
+pub struct EvalErrors {
+    errors: std::sync::Mutex<Vec<SnapshotEvalError>>,
+    /// Fast path: set once an error was recorded, so `matches` need not lock the mutex.
+    any: AtomicBool,
+}
+
+impl EvalErrors {
+    fn push(&self, error: SnapshotEvalError) {
+        self.any.store(true, Ordering::Relaxed);
+        if let Ok(mut errors) = self.errors.lock() {
+            errors.push(error);
+        }
+    }
+
+    fn take(&self) -> Vec<SnapshotEvalError> {
+        self.any.store(false, Ordering::Relaxed);
+        self.errors
+            .lock()
+            .map(|mut errors| std::mem::take(&mut *errors))
+            .unwrap_or_default()
+    }
 }
 
 impl SnapshotFilter {
@@ -260,6 +320,7 @@ impl SnapshotFilter {
                         "Error evaluating filter-fn for snapshot {}: {err}",
                         snapshot.id
                     );
+                    self.record_eval_error("filter-fn", snapshot, err.to_string());
                     return false;
                 }
             }
@@ -279,6 +340,7 @@ impl SnapshotFilter {
                         "Error evaluating filter-jq for snapshot {}: {err}",
                         snapshot.id
                     );
+                    self.record_eval_error("filter-jq", snapshot, err.to_string());
                     return false;
                 }
             }
@@ -307,6 +369,76 @@ impl SnapshotFilter {
                 || self.filter_tags_exact.contains(&snapshot.tags))
             && (self.filter_hosts.is_empty() || self.filter_hosts.contains(&snapshot.hostname))
             && (self.filter_labels.is_empty() || self.filter_labels.contains(&snapshot.label))
+    }
+
+    /// Validate that the `filter_fn`/`filter_jq` predicates compile.
+    ///
+    /// A predicate that fails to **compile** (a syntax error, e.g. an unbalanced paren) is
+    /// silently skipped by [`Self::matches`] (`string_to_fn`/`string_to_jq` return `None` on a
+    /// parse error), which would disable the filter entirely and make selection/destructive
+    /// commands (`forget`, `prune`, `copy`, `restore latest`, …) act on the *full* snapshot set
+    /// instead of the filtered one. Call this before acting on snapshots so a typo'd filter is a
+    /// hard error (rc != 0) rather than silent filter-disablement.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `filter_fn` or `filter_jq` is set but does not compile.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        #[cfg(feature = "rhai")]
+        if let Some(filter_fn) = &self.filter_fn {
+            let _ = SnapshotFn::from_str(filter_fn)
+                .map_err(|err| anyhow::anyhow!("invalid --filter-fn `{filter_fn}`: {err}"))?;
+        }
+        #[cfg(feature = "jq")]
+        if let Some(filter_jq) = &self.filter_jq {
+            let _ = SnapshotJq::from_str(filter_jq)
+                .map_err(|err| anyhow::anyhow!("invalid --filter-jq `{filter_jq}`: {err}"))?;
+        }
+        Ok(())
+    }
+
+    fn record_eval_error(&self, predicate: &'static str, snapshot: &SnapshotFile, error: String) {
+        self.eval_errors.push(SnapshotEvalError {
+            snapshot_id: snapshot.id.to_string(),
+            predicate,
+            error,
+        });
+    }
+
+    /// Take (and clear) the predicates' evaluation errors recorded since the last call.
+    ///
+    /// A predicate that **errors evaluating** a snapshot is not a clean "no match": if
+    /// resolution then silently skips that snapshot, `latest` re-points to an older one and
+    /// destructive commands (`forget`, `copy`, `restore`) act on the wrong snapshot at
+    /// rc=0. Call this after a filtering/resolution pass over snapshots and fail loud on a
+    /// non-empty result. (A predicate that cleanly returns `false` still excludes without
+    /// recording anything.)
+    #[must_use]
+    pub fn take_eval_errors(&self) -> Vec<SnapshotEvalError> {
+        self.eval_errors.take()
+    }
+
+    /// Fail loud if any `filter_fn`/`filter_jq` predicate **errored evaluating** a snapshot
+    /// during the preceding filtering/resolution pass (see [`Self::take_eval_errors`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming every errored snapshot/predicate if any were recorded.
+    pub fn check_eval_errors(&self) -> anyhow::Result<()> {
+        let errors = self.take_eval_errors();
+        if errors.is_empty() {
+            return Ok(());
+        }
+        let details = errors
+            .iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("; ");
+        anyhow::bail!(
+            "snapshot filter predicate(s) errored while evaluating snapshot(s) - \
+             refusing to silently skip them (that would re-point `latest`/selection to a \
+             different snapshot): {details}"
+        )
     }
 
     pub fn post_process(&self, snapshots: &mut Vec<SnapshotFile>) {
@@ -433,5 +565,102 @@ mod tests {
         let filter = SnapshotJq::from_str(".hostname == \"host\"").unwrap();
 
         assert!(filter.call(&snapshot).unwrap());
+    }
+
+    /// #12b regression: a filter that fails to COMPILE must be reported by `validate()`, not
+    /// silently skipped by `matches()` (which would disable the filter and make selection /
+    /// destructive commands act on the full snapshot set).
+    #[cfg(feature = "jq")]
+    #[test]
+    fn validate_rejects_uncompilable_jq_filter() {
+        // a valid filter validates Ok
+        let ok = SnapshotFilter {
+            filter_jq: Some("select(.description == \"x\")".to_string()),
+            ..Default::default()
+        };
+        assert!(ok.validate().is_ok());
+
+        // an unbalanced paren (a trivial typo) fails to compile -> validate() errors
+        let bad = SnapshotFilter {
+            filter_jq: Some("select(.description == \"x\"".to_string()),
+            ..Default::default()
+        };
+        let err = bad.validate().unwrap_err();
+        assert!(
+            err.to_string().contains("invalid --filter-jq"),
+            "expected an 'invalid --filter-jq' error, got: {err}"
+        );
+    }
+
+    /// `matches()` on an uncompilable filter silently matches everything (the #12b mechanism):
+    /// `string_to_jq` returns `None`, so the criterion is skipped. This pins the *why* behind
+    /// `validate()` — without validation, such a filter would not constrain selection at all.
+    #[cfg(feature = "jq")]
+    #[test]
+    fn uncompilable_jq_filter_is_silently_skipped_by_matches() {
+        use rustic_core::repofile::SnapshotFile;
+        let snap = SnapshotFile::default();
+        let bad = SnapshotFilter {
+            filter_jq: Some("select(.description == \"x\"".to_string()),
+            ..Default::default()
+        };
+        // the broken filter matches everything (criterion skipped) -> validate() is required
+        assert!(bad.matches(&snap));
+        assert!(bad.validate().is_err());
+    }
+
+    /// #12a regression: a `filter_jq` predicate that **errors evaluating** a snapshot must be
+    /// recorded (not silently treated as a clean `false`), so resolution can fail loud instead
+    /// of re-pointing `latest` to an older snapshot.
+    #[cfg(feature = "jq")]
+    #[test]
+    fn eval_error_jq_filter_is_recorded_and_reported() {
+        use rustic_core::repofile::SnapshotFile;
+        let snap = SnapshotFile::default();
+        // errors on every snapshot (the `error` builtin)
+        let filter = SnapshotFilter {
+            filter_jq: Some("error(\"boom\")".to_string()),
+            ..Default::default()
+        };
+        // the erroring predicate still returns false (the #12a mechanism: error == no match)
+        assert!(!filter.matches(&snap));
+        // ... but the error is recorded, and check_eval_errors() fails loud
+        let errors = filter.take_eval_errors();
+        assert_eq!(
+            errors.len(),
+            1,
+            "expected one recorded eval error, got: {errors:?}"
+        );
+        assert_eq!(errors[0].predicate, "filter-jq");
+        assert!(
+            filter.take_eval_errors().is_empty(),
+            "take_eval_errors must clear"
+        );
+        assert!(filter.check_eval_errors().is_ok());
+
+        // re-trigger and check the loud path
+        assert!(!filter.matches(&snap));
+        let err = filter.check_eval_errors().unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("snapshot filter predicate(s) errored"),
+            "expected a loud eval-error error, got: {err}"
+        );
+    }
+
+    /// A predicate that cleanly returns `false` excludes the snapshot WITHOUT recording an
+    /// error — `check_eval_errors()` must stay Ok (the lenient-exclusion use case is kept).
+    #[cfg(feature = "jq")]
+    #[test]
+    fn clean_false_jq_filter_records_nothing() {
+        use rustic_core::repofile::SnapshotFile;
+        let snap = SnapshotFile::default();
+        let filter = SnapshotFilter {
+            filter_jq: Some("false".to_string()),
+            ..Default::default()
+        };
+        assert!(!filter.matches(&snap));
+        assert!(filter.take_eval_errors().is_empty());
+        assert!(filter.check_eval_errors().is_ok());
     }
 }

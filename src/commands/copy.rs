@@ -145,10 +145,14 @@ impl CopyCmd {
                 .map(|sn| CopySnapshot { sn, relevant: true })
                 .collect()
         } else {
-            target_repo.relevant_copy_snapshots(
+            let snaps = target_repo.relevant_copy_snapshots(
                 |sn| !self.ids.is_empty() || config.snapshot_filter.matches(sn),
                 snapshots,
-            )?
+            )?;
+            // a predicate that ERRORed during resolution is not a clean "no match":
+            // silently skipping it would copy the wrong snapshot set (#12a).
+            config.snapshot_filter.check_eval_errors()?;
+            snaps
         };
 
         let output = output_copy(&snaps)?;

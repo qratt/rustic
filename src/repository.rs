@@ -188,19 +188,26 @@ pub fn get_snapots_from_ids<S: Open>(
     ids: &[String],
 ) -> Result<Vec<SnapshotFile>> {
     let config = RUSTIC_APP.config();
+    config.snapshot_filter.validate()?;
     let snapshots = if ids.is_empty() {
         get_filtered_snapshots(repo)?
     } else {
         repo.get_snapshots_from_strs(ids, |sn| config.snapshot_filter.matches(sn))?
     };
+    // a predicate that ERRORed on a snapshot is not a clean "no match": silently
+    // skipping it re-points `latest` to an older snapshot (forget/copy/restore then
+    // act on the wrong snapshot, rc=0) - fail loud instead (#12a).
+    config.snapshot_filter.check_eval_errors()?;
     Ok(snapshots)
 }
 
 // get all snapshots respecting the filters
 pub fn get_filtered_snapshots<S: Open>(repo: &Repository<S>) -> Result<Vec<SnapshotFile>> {
     let config = RUSTIC_APP.config();
+    config.snapshot_filter.validate()?;
     let mut snapshots = repo.get_matching_snapshots(|sn| config.snapshot_filter.matches(sn))?;
     config.snapshot_filter.post_process(&mut snapshots);
+    config.snapshot_filter.check_eval_errors()?;
     Ok(snapshots)
 }
 
@@ -223,11 +230,15 @@ pub fn get_grouped_snapshots<S: Open>(
     ids: &[String],
     filter: &SnapshotFilter,
 ) -> Result<Grouped<SnapshotFile>> {
+    filter.validate()?;
     let snapshots = if ids.is_empty() {
         repo.get_matching_snapshots(|sn| filter.matches(sn))?
     } else {
         repo.get_snapshots_from_strs(ids, |sn| filter.matches(sn))?
     };
+    // a predicate that ERRORed on a snapshot is not a clean "no match": silently
+    // skipping it re-points selection/retention to the wrong snapshots (#12a).
+    filter.check_eval_errors()?;
     let mut group = Grouped::from_items(snapshots, group_by);
     for group in &mut group.groups {
         filter.post_process(&mut group.items);

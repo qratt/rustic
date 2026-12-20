@@ -57,10 +57,14 @@ impl Runnable for RestoreCmd {
 impl RestoreCmd {
     fn inner_run(&self, repo: IndexedRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
+        config.snapshot_filter.validate()?;
         let dry_run = config.global.dry_run;
 
         let node =
             repo.node_from_snapshot_path(&self.snap, |sn| config.snapshot_filter.matches(sn))?;
+        // a predicate that ERRORed during resolution is not a clean "no match":
+        // silently skipping it would restore a different (older) snapshot (#12a).
+        config.snapshot_filter.check_eval_errors()?;
 
         // for restore, always recurse into tree
         let mut ls_opts = self.ls_opts.clone();
