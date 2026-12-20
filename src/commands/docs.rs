@@ -42,18 +42,27 @@ impl DocsCmd {
             // Default to user docs if no subcommand is provided
             Some(DocsTypeSubcommand::User) | None => {
                 println!("Opening the user documentation at {RUSTIC_DOCS_URL}");
-                open::that(RUSTIC_DOCS_URL)?;
+                open_docs(RUSTIC_DOCS_URL);
             }
             Some(DocsTypeSubcommand::Dev) => {
                 println!("Opening the development documentation at {RUSTIC_DEV_DOCS_URL}");
-                open::that(RUSTIC_DEV_DOCS_URL)?;
+                open_docs(RUSTIC_DEV_DOCS_URL);
             }
             Some(DocsTypeSubcommand::Config) => {
                 println!("Opening the configuration documentation at {RUSTIC_CONFIG_DOCS_URL}");
-                open::that(RUSTIC_CONFIG_DOCS_URL)?;
+                open_docs(RUSTIC_CONFIG_DOCS_URL);
             }
         }
 
         Ok(())
+    }
+}
+
+/// Open `url` in the default browser, falling back to printing the URL on
+/// headless systems without a desktop opener (issue #1897).
+fn open_docs(url: &str) {
+    if let Err(err) = open::that(url) {
+        println!("Could not open a browser ({err}).");
+        println!("Open the documentation manually at {url}");
     }
 }
