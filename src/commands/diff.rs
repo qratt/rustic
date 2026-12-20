@@ -81,7 +81,7 @@ impl Runnable for DiffCmd {
 impl DiffCmd {
     fn inner_run(&self, repo: IndexedRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
-
+        config.snapshot_filter.validate()?;
         let self_snap1 = self.snap1.as_deref().unwrap_or_default();
         let self_snap2 = self.snap2.as_deref().unwrap_or_default();
         let (id1, path1) = self

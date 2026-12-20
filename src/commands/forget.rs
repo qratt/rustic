@@ -108,7 +108,9 @@ impl ForgetCmd {
     /// see <https://github.com/rustic-rs/rustic/issues/1242>
     fn inner_run(&self, repo: OpenRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
-
+        // a filter that fails to compile would be silently skipped by `matches`, disabling the
+        // filter and making forget act on the full snapshot set - fail loud instead (#12b).
+        config.forget.filter.validate()?;
         let group_by = config
             .forget
             .group_by

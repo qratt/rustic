@@ -77,9 +77,12 @@ impl CatCmd {
             CatSubCmd::DataBlob(opt) => config
                 .repository
                 .run_indexed(|repo| Ok(repo.cat_blob(BlobType::Data, &opt.id)?))?,
-            CatSubCmd::Tree(opt) => config.repository.run_indexed(|repo| {
-                Ok(repo.cat_tree(&opt.snap, |sn| config.snapshot_filter.matches(sn))?)
-            })?,
+            CatSubCmd::Tree(opt) => {
+                config.snapshot_filter.validate()?;
+                config.repository.run_indexed(|repo| {
+                    Ok(repo.cat_tree(&opt.snap, |sn| config.snapshot_filter.matches(sn))?)
+                })?
+            }
             CatSubCmd::Masterkey => config
                 .repository
                 .run_open(|repo| Ok(serde_json::to_vec(&repo.key())?.into()))?,

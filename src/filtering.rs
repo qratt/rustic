@@ -309,6 +309,32 @@ impl SnapshotFilter {
             && (self.filter_labels.is_empty() || self.filter_labels.contains(&snapshot.label))
     }
 
+    /// Validate that the `filter_fn`/`filter_jq` predicates compile.
+    ///
+    /// A predicate that fails to **compile** (a syntax error, e.g. an unbalanced paren) is
+    /// silently skipped by [`Self::matches`] (`string_to_fn`/`string_to_jq` return `None` on a
+    /// parse error), which would disable the filter entirely and make selection/destructive
+    /// commands (`forget`, `prune`, `copy`, `restore latest`, …) act on the *full* snapshot set
+    /// instead of the filtered one. Call this before acting on snapshots so a typo'd filter is a
+    /// hard error (rc != 0) rather than silent filter-disablement.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `filter_fn` or `filter_jq` is set but does not compile.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        #[cfg(feature = "rhai")]
+        if let Some(filter_fn) = &self.filter_fn {
+            let _ = SnapshotFn::from_str(filter_fn)
+                .map_err(|err| anyhow::anyhow!("invalid --filter-fn `{filter_fn}`: {err}"))?;
+        }
+        #[cfg(feature = "jq")]
+        if let Some(filter_jq) = &self.filter_jq {
+            let _ = SnapshotJq::from_str(filter_jq)
+                .map_err(|err| anyhow::anyhow!("invalid --filter-jq `{filter_jq}`: {err}"))?;
+        }
+        Ok(())
+    }
+
     pub fn post_process(&self, snapshots: &mut Vec<SnapshotFile>) {
         snapshots.sort_unstable();
         if let Some(last) = self.filter_last {
@@ -433,5 +459,47 @@ mod tests {
         let filter = SnapshotJq::from_str(".hostname == \"host\"").unwrap();
 
         assert!(filter.call(&snapshot).unwrap());
+    }
+
+    /// #12b regression: a filter that fails to COMPILE must be reported by `validate()`, not
+    /// silently skipped by `matches()` (which would disable the filter and make selection /
+    /// destructive commands act on the full snapshot set).
+    #[cfg(feature = "jq")]
+    #[test]
+    fn validate_rejects_uncompilable_jq_filter() {
+        // a valid filter validates Ok
+        let ok = SnapshotFilter {
+            filter_jq: Some("select(.description == \"x\")".to_string()),
+            ..Default::default()
+        };
+        assert!(ok.validate().is_ok());
+
+        // an unbalanced paren (a trivial typo) fails to compile -> validate() errors
+        let bad = SnapshotFilter {
+            filter_jq: Some("select(.description == \"x\"".to_string()),
+            ..Default::default()
+        };
+        let err = bad.validate().unwrap_err();
+        assert!(
+            err.to_string().contains("invalid --filter-jq"),
+            "expected an 'invalid --filter-jq' error, got: {err}"
+        );
+    }
+
+    /// `matches()` on an uncompilable filter silently matches everything (the #12b mechanism):
+    /// `string_to_jq` returns `None`, so the criterion is skipped. This pins the *why* behind
+    /// `validate()` — without validation, such a filter would not constrain selection at all.
+    #[cfg(feature = "jq")]
+    #[test]
+    fn uncompilable_jq_filter_is_silently_skipped_by_matches() {
+        use rustic_core::repofile::SnapshotFile;
+        let snap = SnapshotFile::default();
+        let bad = SnapshotFilter {
+            filter_jq: Some("select(.description == \"x\"".to_string()),
+            ..Default::default()
+        };
+        // the broken filter matches everything (criterion skipped) -> validate() is required
+        assert!(bad.matches(&snap));
+        assert!(bad.validate().is_err());
     }
 }
