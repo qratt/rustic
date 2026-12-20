@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::OnceLock};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use clap::{Parser, ValueHint};
 use conflate::Merge;
 use log::LevelFilter;
@@ -55,6 +55,15 @@ pub struct LoggingOptions {
     pub log_file: Option<PathBuf>,
 }
 
+/// Parse a log level with a clear error naming the offending value and
+/// field (TOML config values bypass clap's `value_parser`).
+fn parse_log_level(value: &str, field: &str) -> Result<LevelFilter> {
+    value.parse().map_err(|_| {
+        anyhow!(
+            "invalid log level `{value}` for `{field}` (use one of: off, error, warn, info, debug, trace)"
+        )
+    })
+}
 impl LoggingOptions {
     pub fn config(&self, dry_run: bool) -> Result<Config> {
         let log_level = if dry_run {
@@ -63,17 +72,25 @@ impl LoggingOptions {
             &self.log_level
         };
 
-        let level_filter = log_level
-            .as_ref()
-            .map_or(LevelFilter::Info, |l| l.parse().unwrap());
-        let level_filter_logfile = self
-            .log_level_logfile
-            .as_ref()
-            .map_or(LevelFilter::Info, |l| l.parse().unwrap());
-        let level_filter_dependencies = self
-            .log_level_dependencies
-            .as_ref()
-            .map_or(LevelFilter::Warn, |l| l.parse().unwrap());
+        let level_filter = match log_level.as_ref() {
+            Some(l) => parse_log_level(
+                l,
+                if dry_run {
+                    "log-level-dryrun"
+                } else {
+                    "log-level"
+                },
+            )?,
+            None => LevelFilter::Info,
+        };
+        let level_filter_logfile = match self.log_level_logfile.as_ref() {
+            Some(l) => parse_log_level(l, "log-level-logfile")?,
+            None => LevelFilter::Info,
+        };
+        let level_filter_dependencies = match self.log_level_dependencies.as_ref() {
+            Some(l) => parse_log_level(l, "log-level-dependencies")?,
+            None => LevelFilter::Warn,
+        };
 
         let stdout = ConsoleAppender::builder()
             .target(Target::Stderr)
@@ -139,5 +156,51 @@ impl log4rs::append::Append for PbPauseAppender {
         // But that's not necessary right now, so we just call flush directly
         // to avoid unnecessary suspends.
         self.0.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_log_level_fails_with_clear_error() {
+        let opts = LoggingOptions {
+            log_level: Some("blah".to_string()),
+            ..Default::default()
+        };
+        let err = opts.config(false).unwrap_err().to_string();
+        assert!(err.contains("blah"), "error must name the value: {err}");
+        assert!(
+            err.contains("log-level"),
+            "error must name the field: {err}"
+        );
+    }
+
+    #[test]
+    fn invalid_log_level_logfile_fails_with_clear_error() {
+        let opts = LoggingOptions {
+            log_level_logfile: Some("nope".to_string()),
+            ..Default::default()
+        };
+        let err = opts.config(false).unwrap_err().to_string();
+        assert!(err.contains("nope"), "error must name the value: {err}");
+        assert!(
+            err.contains("log-level-logfile"),
+            "error must name the field: {err}"
+        );
+    }
+
+    #[test]
+    fn valid_log_levels_parse() {
+        let opts = LoggingOptions {
+            log_level: Some("debug".to_string()),
+            log_level_logfile: Some("trace".to_string()),
+            log_level_dependencies: Some("warn".to_string()),
+            log_level_dryrun: Some("error".to_string()),
+            ..Default::default()
+        };
+        assert!(opts.config(false).is_ok());
+        assert!(opts.config(true).is_ok());
     }
 }
