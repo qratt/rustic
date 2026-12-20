@@ -131,6 +131,7 @@ impl MountCmd {
         };
 
         let vfs = if let Some(snap) = &config.mount.snapshot_path {
+            config.snapshot_filter.validate()?;
             let node =
                 repo.node_from_snapshot_path(snap, |sn| config.snapshot_filter.matches(sn))?;
             Vfs::from_dir_node(&node)

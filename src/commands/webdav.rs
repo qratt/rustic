@@ -109,6 +109,7 @@ impl WebDavCmd {
             .unwrap_or_else(|| "%Y-%m-%d_%H-%M-%S".to_string());
 
         let vfs = if let Some(snap) = &config.webdav.snapshot_path {
+            config.snapshot_filter.validate()?;
             let node =
                 repo.node_from_snapshot_path(snap, |sn| config.snapshot_filter.matches(sn))?;
             Vfs::from_dir_node(&node)

@@ -182,7 +182,7 @@ impl LsCmd {
         path: Option<&str>,
     ) -> Result<()> {
         let config = RUSTIC_APP.config();
-
+        config.snapshot_filter.validate()?;
         let path = path.unwrap_or("");
         let snap = repo.get_snapshot_from_str(snap_id, |sn| config.snapshot_filter.matches(sn))?;
 

@@ -68,7 +68,7 @@ impl Runnable for DumpCmd {
 impl DumpCmd {
     fn inner_run(&self, repo: IndexedRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
-
+        config.snapshot_filter.validate()?;
         let node =
             repo.node_from_snapshot_path(&self.snap, |sn| config.snapshot_filter.matches(sn))?;
 

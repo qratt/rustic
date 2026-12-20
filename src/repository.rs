@@ -188,6 +188,7 @@ pub fn get_snapots_from_ids<S: Open>(
     ids: &[String],
 ) -> Result<Vec<SnapshotFile>> {
     let config = RUSTIC_APP.config();
+    config.snapshot_filter.validate()?;
     let snapshots = if ids.is_empty() {
         get_filtered_snapshots(repo)?
     } else {
@@ -199,6 +200,7 @@ pub fn get_snapots_from_ids<S: Open>(
 // get all snapshots respecting the filters
 pub fn get_filtered_snapshots<S: Open>(repo: &Repository<S>) -> Result<Vec<SnapshotFile>> {
     let config = RUSTIC_APP.config();
+    config.snapshot_filter.validate()?;
     let mut snapshots = repo.get_matching_snapshots(|sn| config.snapshot_filter.matches(sn))?;
     config.snapshot_filter.post_process(&mut snapshots);
     Ok(snapshots)
@@ -223,6 +225,7 @@ pub fn get_grouped_snapshots<S: Open>(
     ids: &[String],
     filter: &SnapshotFilter,
 ) -> Result<Grouped<SnapshotFile>> {
+    filter.validate()?;
     let snapshots = if ids.is_empty() {
         repo.get_matching_snapshots(|sn| filter.matches(sn))?
     } else {

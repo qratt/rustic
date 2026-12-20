@@ -57,6 +57,7 @@ impl Runnable for RestoreCmd {
 impl RestoreCmd {
     fn inner_run(&self, repo: IndexedRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
+        config.snapshot_filter.validate()?;
         let dry_run = config.global.dry_run;
 
         let node =
